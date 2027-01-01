@@ -1,0 +1,56 @@
+name: sheng dual partition helper
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out UniXNU dual_sys scripts (pinned v1.1.2 companion)
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: 114d5fa7cfd0a8108a5c40e95dea0fd6c6aa1197
+          path: UniXNU
+          sparse-checkout: |
+            scripts/dual_sys
+
+      - name: Install aarch64 cross compiler
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu
+
+      - name: Compile static ARM64 f2fs-shrink and bundle scripts
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          SRC="UniXNU/scripts/dual_sys"
+          aarch64-linux-gnu-gcc -O2 -static -s "$SRC/f2fs-shrink.c" -o out/f2fs-shrink
+          cp "$SRC/partition.py" "$SRC/gpt.py" "$SRC/twrp.sh" out/
+          python3 - <<'PY'
+          import struct, pathlib, hashlib
+          elf = pathlib.Path('out/f2fs-shrink').read_bytes()
+          assert elf[:4] == b'\x7fELF', 'not an ELF'
+          assert elf[4] == 2 and elf[5] == 1, 'not 64-bit little-endian ELF'
+          machine = struct.unpack_from('<H', elf, 18)[0]
+          assert machine == 183, f'expected EM_AARCH64 (183), got {machine}'
+          # Check that static binary has no INTERP segment via readelf below
+          print('ELF header OK: AArch64 64-bit LSB, sha256 =', hashlib.sha256(elf).hexdigest())
+          PY
+          aarch64-linux-gnu-readelf -l out/f2fs-shrink | grep -q INTERP && { echo 'Not static: INTERP found'; exit 1; } || true
+          echo 'Verified statically linked AArch64 f2fs-shrink.'
+          cd out
+          sha256sum f2fs-shrink partition.py gpt.py twrp.sh > SHA256SUMS
+
+      - name: Upload helper bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: sheng-dual-helper
+          retention-days: 7
+          compression-level: 6
+          path: out/*
