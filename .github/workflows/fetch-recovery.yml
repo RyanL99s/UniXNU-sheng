@@ -1,0 +1,28 @@
+name: fetch recovery images
+on:
+  workflow_dispatch:
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download TWRP and OrangeFox
+        run: |
+          set -euxo pipefail
+          mkdir -p rec
+          cd rec
+          BASE="https://github.com/peiyuesheng666/twrp_device_xiaomi_sheng/releases/download/20261205-1231"
+          curl -fL --retry 3 -o SHA256SUMS-peiyuesheng.txt "$BASE/SHA256SUMS.txt"
+          curl -fL --retry 3 -o TWRP-peiyuesheng-sheng-20261205-1231.img "$BASE/TWRP-peiyuesheng-sheng-20261205-1231.img"
+          curl -fL --retry 3 -o OrangeFox-R12.0-peiyuesheng-sheng-20261205-1231.img "$BASE/OrangeFox-R12.0-peiyuesheng-sheng-20261205-1231.img"
+          ls -la
+      - name: Package into tar
+        run: tar -cf rec.tar -C rec .
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sheng-recovery-20261205
+          path: rec.tar
+          retention-days: 7
+          compression-level: 0
