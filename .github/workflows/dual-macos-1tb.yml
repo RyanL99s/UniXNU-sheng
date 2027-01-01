@@ -1,4 +1,4 @@
-name: sheng dual macOS 1TB
+name: sheng dual macOS 1TB slotB
 
 on:
   workflow_dispatch:
@@ -286,41 +286,22 @@ jobs:
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/inputs.json
           key: ${{ steps.seed-key.outputs.key }}-macos-16k-data${{ steps.dualpatches.outputs.data_gib }}
 
-      - name: Compile selector and build dual-boot boot image
+      - name: Stage official patched boot-16gb.img for slot B
         run: |
           set -euo pipefail
-          LLVM_PREFIX="$(brew --prefix llvm)"
-          make -C dual/firmware/selector all \
-            LLVM_BIN="$LLVM_PREFIX/bin" \
-            LLVM_OBJCOPY="$LLVM_PREFIX/bin/llvm-objcopy" \
-            LLVM_OBJDUMP="$LLVM_PREFIX/bin/llvm-objdump" \
-            LLVM_NM="$LLVM_PREFIX/bin/llvm-nm" \
-            AARCH64_CC="$LLVM_PREFIX/bin/clang"
-
           STAGE="$GITHUB_WORKSPACE/stage"
-          mkdir -p "$STAGE/dualboot"
+          mkdir -p "$STAGE/boot_b_image"
           BOOT_IMG="$(find UniXNU/out device/out -type f -name 'boot-16gb.img' 2>/dev/null | head -n 1 || true)"
           [ -n "$BOOT_IMG" ] || { echo 'boot-16gb.img not found in output tree'; exit 1; }
           BOOT_DIR="$(dirname "$BOOT_IMG")"
           echo "Official boot dir: $BOOT_DIR"
-
-          STOCK_BOOT="device/.cache/firmware/sheng/porting-inputs/boot.img"
-          if [ ! -f "$STOCK_BOOT" ]; then
-            STOCK_BOOT="$(find device/.cache -type f -name 'boot.img' 2>/dev/null | head -n 1 || true)"
-          fi
-          [ -n "$STOCK_BOOT" ] && [ -f "$STOCK_BOOT" ] || { echo 'stock HyperOS boot.img not found in cache'; exit 1; }
-          echo "Stock boot.img: $STOCK_BOOT"
-
-          python3 dual/tools/build_dualboot_images.py \
-            --boot-dir "$BOOT_DIR" \
-            --stock-boot "$STOCK_BOOT" \
-            --selector dual/firmware/selector/build/selector.bin \
-            --output-dir "$STAGE/dualboot" \
-            --patch-report "$RUNNER_TEMP/unixnu-patch.json"
-
-          python3 dual/tools/pack_dual_boot.py verify "$STAGE/dualboot/boot-dualboot-16gb.img"
-          cp "$RUNNER_TEMP/unixnu-patch.json" "$STAGE/dualboot/unixnu-patch.json"
+          cp "$BOOT_IMG" "$STAGE/boot_b_image/boot-16gb.img"
+          cp "$RUNNER_TEMP/unixnu-patch.json" "$STAGE/boot_b_image/unixnu-patch.json"
           cp device/board.toml "$STAGE/patched-board.toml"
+          if [ -f "$BOOT_DIR/package.manifest.json" ]; then
+            cp "$BOOT_DIR/package.manifest.json" "$STAGE/boot_b_image/"
+          fi
+          shasum -a 256 "$STAGE/boot_b_image/boot-16gb.img"
 
       - name: Build full-partition sparse root image and pack
         run: |
@@ -382,3 +363,4 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           path: stage/
+
