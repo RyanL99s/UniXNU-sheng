@@ -211,7 +211,7 @@ jobs:
       - name: platform seed
         id: seed-key
         env:
-          INPUT_SEED: 00000001
+          INPUT_SEED: "00000001"
         run: |
           SEED="${INPUT_SEED:-00000001}"
           if ! [[ "$SEED" =~ ^[0-9a-fA-F]{8}$ ]]; then
