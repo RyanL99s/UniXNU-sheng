@@ -283,20 +283,21 @@ jobs:
           cat "$STAGE/SHA256SUMS.txt"
           ls -la "$STAGE"
 
+      - name: Upload boot fix artifact (fallback guaranteed first)
+        uses: actions/upload-artifact@v4
+        with:
+          name: sheng-boot-b-fix-v2
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+          path: stage_fix/
+
       - name: Upload boot fix to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create sheng-boot-fix-v1 --title "sheng boot-16gb display fix v1" --notes "Reverts vmm-hide WindowServer regression (Issue #394) and sets dpu-layers=1. For Slot B with existing unixnu partition." || true
-          gh release upload sheng-boot-fix-v1 stage_fix/boot-16gb.img stage_fix/SHA256SUMS.txt stage_fix/patched-board.toml --clobber
-          gh release view sheng-boot-fix-v1
-
-      - name: Upload boot fix artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: sheng-boot-b-fix
-          retention-days: 7
-          compression-level: 0
-          if-no-files-found: error
-          path: stage_fix/
+          cd "$GITHUB_WORKSPACE/device"
+          gh release create sheng-boot-fix-v2 -R RyanL99s/UniXNU-sheng --title "sheng boot-16gb display fix v2" --notes "Reverts vmm-hide WindowServer regression (Issue #394) and sets dpu-layers=1. For Slot B with existing unixnu partition." || true
+          gh release upload sheng-boot-fix-v2 -R RyanL99s/UniXNU-sheng "$GITHUB_WORKSPACE/stage_fix/boot-16gb.img" "$GITHUB_WORKSPACE/stage_fix/SHA256SUMS.txt" "$GITHUB_WORKSPACE/stage_fix/patched-board.toml" --clobber
+          gh release view sheng-boot-fix-v2 -R RyanL99s/UniXNU-sheng
