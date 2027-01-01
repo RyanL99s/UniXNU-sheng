@@ -254,7 +254,7 @@ jobs:
           path: |
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/data.dbr
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/inputs.json
-        key: ${{ steps.seed-key.outputs.key }}-macos-16k-data${{ steps.dualpatches.outputs.data_gib }}
+          key: ${{ steps.seed-key.outputs.key }}-macos-16k-data${{ steps.dualpatches.outputs.data_gib }}
 
       - name: package
         working-directory: device
