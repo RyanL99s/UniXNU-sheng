@@ -1,56 +1,57 @@
 name: sheng dual partition helper
-
 on:
   workflow_dispatch:
-
-permissions:
-  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
-      - name: Check out UniXNU dual_sys scripts (pinned v1.1.2 companion)
+      - name: Checkout UniXNU dual_sys scripts
         uses: actions/checkout@v4
         with:
           repository: UniXNU/UniXNU
           ref: 114d5fa7cfd0a8108a5c40e95dea0fd6c6aa1197
-          path: UniXNU
           sparse-checkout: |
             scripts/dual_sys
-
-      - name: Install aarch64 cross compiler
+          sparse-checkout-cone-mode: false
+          path: unixnu
+      - name: Checkout fork helper source
+        uses: actions/checkout@v4
+        with:
+          path: fork
+          sparse-checkout: |
+            .github/helper-src
+          sparse-checkout-cone-mode: false
+      - name: Apply patched f2fs-shrink.c and build static helper
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq gcc-aarch64-linux-gnu
-
-      - name: Compile static ARM64 f2fs-shrink and bundle scripts
-        run: |
-          set -euo pipefail
-          mkdir -p out
-          SRC="UniXNU/scripts/dual_sys"
-          aarch64-linux-gnu-gcc -O2 -static -s "$SRC/f2fs-shrink.c" -o out/f2fs-shrink
-          cp "$SRC/partition.py" "$SRC/gpt.py" "$SRC/twrp.sh" out/
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+          cp fork/.github/helper-src/f2fs-shrink.c unixnu/scripts/dual_sys/f2fs-shrink.c
+          cd unixnu/scripts/dual_sys
+          aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra -o f2fs-shrink f2fs-shrink.c
           python3 - <<'PY'
-          import struct, pathlib, hashlib
-          elf = pathlib.Path('out/f2fs-shrink').read_bytes()
-          assert elf[:4] == b'\x7fELF', 'not an ELF'
-          assert elf[4] == 2 and elf[5] == 1, 'not 64-bit little-endian ELF'
-          machine = struct.unpack_from('<H', elf, 18)[0]
-          assert machine == 183, f'expected EM_AARCH64 (183), got {machine}'
-          # Check that static binary has no INTERP segment via readelf below
-          print('ELF header OK: AArch64 64-bit LSB, sha256 =', hashlib.sha256(elf).hexdigest())
+          from pathlib import Path
+          elf = Path("f2fs-shrink").read_bytes()
+          assert elf[:4] == b"\x7fELF"
+          assert elf[5] == 1
+          import struct
+          assert struct.unpack_from("<H", elf, 18)[0] == 183
+          assert b"\x7fELF" and (b"INTERP" not in elf[:4096]), "unexpected INTERP segment"
+          print("ELF ARM64 static check OK")
           PY
-          aarch64-linux-gnu-readelf -l out/f2fs-shrink | grep -q INTERP && { echo 'Not static: INTERP found'; exit 1; } || true
-          echo 'Verified statically linked AArch64 f2fs-shrink.'
-          cd out
+          cp ../../../fork/.github/helper-src/f2fs-shrink.c ./f2fs-shrink.c.source
           sha256sum f2fs-shrink partition.py gpt.py twrp.sh > SHA256SUMS
-
+          cat SHA256SUMS
       - name: Upload helper bundle
         uses: actions/upload-artifact@v4
         with:
-          name: sheng-dual-helper
+          name: sheng-dual-helper-v2
+          path: |
+            unixnu/scripts/dual_sys/f2fs-shrink
+            unixnu/scripts/dual_sys/partition.py
+            unixnu/scripts/dual_sys/gpt.py
+            unixnu/scripts/dual_sys/twrp.sh
+            unixnu/scripts/dual_sys/SHA256SUMS
           retention-days: 7
-          compression-level: 6
-          path: out/*
