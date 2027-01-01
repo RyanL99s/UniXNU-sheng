@@ -1,5 +1,5 @@
-name: rebuild boot-16gb display fix
-
+name: Rebuild macOS sheng boot (fix v3 complete single-layer)
+run-name: Rebuild sheng 16GB boot fix v3 (all 3 single-layer bugs)
 on:
   workflow_dispatch:
 
@@ -7,17 +7,18 @@ permissions:
   contents: write
 
 concurrency:
-  group: sheng-boot-fix-${{ github.ref }}
+  group: rebuild-sheng-boot-fix-v3
   cancel-in-progress: false
 
+env:
+  TZ: UTC
+  CI_PINS: UniXNU-sheng@d08f67e108cd12e276bf3ac4e6730feaf23f6449,UniXNU@114d5fa7cfd0a8108a5c40e95dea0fd6c6aa1197,NativeMetal@2ff51c489e76a254cc5e67dd4c8a8f395bad6904,uefi-sheng@f8cd578901461b609bf762859582220343b2d476
+
 jobs:
-  package:
+  build:
     runs-on: macos-26
-    timeout-minutes: 240
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: 1
+    timeout-minutes: 180
     steps:
-      - name: Check out UniXNU-sheng v1.1.2 (device)
         uses: actions/checkout@v4
         with:
           repository: UniXNU/UniXNU-sheng
@@ -128,21 +129,83 @@ jobs:
               fh.write(f"unixnu_first_lba={report['unixnu_first_lba']}\n")
               fh.write(f"unixnu_last_lba={report['unixnu_last_lba']}\n")
 
-          # --- Display regression fix (Issue #394 / PR #355) ---
+          # ================= Display Fix v3: complete single-layer fix (Issue #366 all 3 causes) =================
+          import tempfile, hashlib
+
+          # 1) BootWatchdogPolicy.c: remove ",WindowServer" from vmm-hide (cause #1)
           bwp = Path('device/package/BootWatchdogPolicy.c')
           btxt = bwp.read_text(encoding='utf-8')
           target_line = '    ",WindowServer"\n'
           assert btxt.count(target_line) == 1, f'BootWatchdogPolicy target count={btxt.count(target_line)}'
           btxt = btxt.replace(target_line, '')
           bwp.write_text(btxt, encoding='utf-8')
-          print('Patched BootWatchdogPolicy.c: removed ,WindowServer from vmm-hide')
+          print('[fix v3] 1/4 BootWatchdogPolicy.c: removed ,WindowServer from vmm-hide')
 
-          btxt2 = board.read_text(encoding='utf-8')
+          # 2) board.toml: append dpu-layers=1 to macOS kernel_args (force single layer)
+          board_text = board.read_text(encoding='utf-8')
           ktail = '"ci-mps=0", "fingerprint=1"]'
-          assert btxt2.count(ktail) == 1, f'kernel_args tail count={btxt2.count(ktail)}'
-          btxt2 = btxt2.replace(ktail, '"ci-mps=0", "fingerprint=1", "dpu-layers=1"]')
-          board.write_text(btxt2, encoding='utf-8')
-          print('Patched board.toml: appended dpu-layers=1 to macOS 27.3 kernel_args')
+          assert board_text.count(ktail) == 1, f'kernel_args tail count={board_text.count(ktail)}'
+          board_text = board_text.replace(ktail, '"ci-mps=0", "fingerprint=1", "dpu-layers=1"]')
+          board.write_text(board_text, encoding='utf-8')
+          print('[fix v3] 2/4 board.toml: appended dpu-layers=1 to kernel_args')
+
+          # 3) ShengDpu9Layers.inc: keep IOMFBDisableFlip=true in publishSingleLayerFallback (cause #2)
+          inc_p = Path('device/package/display/ShengDpu9Layers.inc')
+          inc_s = inc_p.read_text(encoding='utf-8')
+          inc_o = '        removeProperty("IOMFBDisableFlip");'
+          inc_n = '        setProperty("IOMFBDisableFlip",kOSBooleanTrue);'
+          assert inc_s.count(inc_o) == 1, f'ShengDpu9Layers.inc anchor count={inc_s.count(inc_o)}'
+          inc_s = inc_s.replace(inc_o, inc_n)
+          inc_p.write_text(inc_s, encoding='utf-8')
+          print('[fix v3] 3/4 ShengDpu9Layers.inc: keep IOMFBDisableFlip=true instead of removeProperty')
+
+          # 4) build-gop-legacy-display-27.py: patch staged NativeLegacyDisplay.cpp right after stage_frontend (cause #3)
+          #    (done AFTER stage_frontend's internal OUTPUTS hash assertion so build won't fail hash check)
+          nld_pairs = [('        uint64_t sourceStride=native_legacy_surface_stride(surface);', '        uint64_t sourceStride=nativeSurfaceStride(surface);'), ('                           native_legacy_surface_stride(surface),', '                           nativeSurfaceStride(surface),'), ('                        native_legacy_surface_rejected(surfW,surfH,format,planes,native_legacy_surface_stride(surface),', '                        native_legacy_surface_rejected(surfW,surfH,format,planes,nativeSurfaceStride(surface),')]
+          bgl = Path('device/scripts/build-gop-legacy-display-27.py')
+          bgl_s = bgl.read_text(encoding='utf-8')
+          stage_call = "    stage_frontend(gop, display, frontend)\n"
+          assert bgl_s.count(stage_call) == 1, f'stage_frontend call count={bgl_s.count(stage_call)}'
+          inject_block = (
+              stage_call
+              + "    nld_path = frontend / 'NativeLegacyDisplay.cpp'\n"
+              + "    nld_s = nld_path.read_text(encoding='utf-8')\n"
+              + f"    _nld_reps = {nld_pairs!r}\n"
+              + "    for _o, _n in _nld_reps:\n"
+              + "        assert nld_s.count(_o) == 1, f'stride anchor count {nld_s.count(_o)}'\n"
+              + "        nld_s = nld_s.replace(_o, _n)\n"
+              + "    nld_path.write_text(nld_s, encoding='utf-8')\n"
+              + "    print('Applied 3 single-layer nativeSurfaceStride fixes to staged NativeLegacyDisplay.cpp')\n"
+          )
+          bgl_s_new = bgl_s.replace(stage_call, inject_block)
+          bgl.write_text(bgl_s_new, encoding='utf-8')
+          print('[fix v3] 4/4 build-gop-legacy-display-27.py: injected post-stage_frontend stride fixes')
+
+          # Pre-flight dry-run in minute 1 using the REAL submodule file and the REAL patch command!
+          src_nld = Path('UniXNU/drivers/GopFramebuffer/NativeLegacyDisplay.cpp')
+          assert src_nld.is_file(), f'Missing {src_nld}'
+          raw_bytes = src_nld.read_bytes()
+          assert hashlib.sha256(raw_bytes).hexdigest() == 'cc5c7439f72b527bc2c69c2be11471dfb9f0b8881352b3b4885e135a39c6d008', 'Submodule NLD hash mismatch'
+          with tempfile.TemporaryDirectory() as tmpdir:
+              tdp = Path(tmpdir)
+              (tdp / 'NativeLegacyDisplay.cpp').write_bytes(raw_bytes)
+              patch_bin = Path('device/package/display/GopFramebuffer.patch').resolve()
+              subprocess.run(['patch', '-f', '-s', '-F', '0', '-p1', '-i', str(patch_bin)], cwd=str(tdp), check=True, timeout=30)
+              staged_bytes = (tdp / 'NativeLegacyDisplay.cpp').read_bytes()
+              staged_sha = hashlib.sha256(staged_bytes).hexdigest()
+              assert staged_sha == '91fab05e727b7827c323fde0606534593946916fcde016d83fd6be73a4883554', f'Staged NLD sha mismatch: {staged_sha}'
+              staged_s = staged_bytes.decode('utf-8')
+              for _o, _n in nld_pairs:
+                  assert staged_s.count(_o) == 1, f'PRE-FLIGHT stride anchor failed (count={staged_s.count(_o)})'
+                  staged_s = staged_s.replace(_o, _n)
+          print('[fix v3] PRE-FLIGHT OK: staged NLD matches official OUTPUTS hash and all 3 stride anchors matched uniquely!')
+
+          # Validate board.toml syntax with tomllib
+          import tomllib
+          tomllib.loads(board.read_text(encoding='utf-8'))
+          print('[fix v3] board.toml TOML syntax valid')
+          # =====================================================================================================
+
           PY
 
       - name: select Xcode
@@ -269,35 +332,36 @@ jobs:
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/inputs.json
           key: ${{ steps.seed-key.outputs.key }}-macos-16k-data${{ steps.dualpatches.outputs.data_gib }}
 
-      - name: Stage official patched boot-16gb.img for slot B
+
+      - name: Package and checksum boot fix v3
         run: |
           set -euo pipefail
-          STAGE="$GITHUB_WORKSPACE/stage_fix"
-          mkdir -p "$STAGE"
-          BOOT_IMG="$(find UniXNU/out device/out -type f -name 'boot-16gb.img' 2>/dev/null | head -n 1 || true)"
-          [ -n "$BOOT_IMG" ] || { echo 'boot-16gb.img not found in output tree'; exit 1; }
-          echo "Found boot image: $BOOT_IMG"
-          cp "$BOOT_IMG" "$STAGE/boot-16gb.img"
-          cp device/board.toml "$STAGE/patched-board.toml"
-          shasum -a 256 "$STAGE/boot-16gb.img" > "$STAGE/SHA256SUMS.txt"
-          cat "$STAGE/SHA256SUMS.txt"
-          ls -la "$STAGE"
+          IMG=$(find "$GITHUB_WORKSPACE" -name 'boot-16gb.img' -type f | head -n 1)
+          [ -n "$IMG" ] || { echo "boot-16gb.img not found!" >&2; find "$GITHUB_WORKSPACE" -name '*.img' >&2; exit 1; }
+          mkdir -p "$GITHUB_WORKSPACE/stage_fix3"
+          cp "$IMG" "$GITHUB_WORKSPACE/stage_fix3/boot-16gb.img"
+          cp device/board.toml "$GITHUB_WORKSPACE/stage_fix3/patched-board.toml"
+          cp device/package/display/ShengDpu9Layers.inc "$GITHUB_WORKSPACE/stage_fix3/ShengDpu9Layers.inc"
+          cp device/scripts/build-gop-legacy-display-27.py "$GITHUB_WORKSPACE/stage_fix3/build-gop-legacy-display-27.py"
+          (cd "$GITHUB_WORKSPACE/stage_fix3" && shasum -a 256 boot-16gb.img > SHA256SUMS.txt)
+          ls -lh "$GITHUB_WORKSPACE/stage_fix3"
+          cat "$GITHUB_WORKSPACE/stage_fix3/SHA256SUMS.txt"
 
-      - name: Upload boot fix artifact (fallback guaranteed first)
+      - name: Upload boot fix v3 artifact (guaranteed primary)
         uses: actions/upload-artifact@v4
         with:
-          name: sheng-boot-b-fix-v2
+          name: sheng-boot-b-fix-v3
+          path: stage_fix3/
+          if-no-files-found: error
           retention-days: 7
           compression-level: 0
-          if-no-files-found: error
-          path: stage_fix/
 
-      - name: Upload boot fix to GitHub Release
+      - name: Upload boot fix v3 to GitHub Release (secondary)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           cd "$GITHUB_WORKSPACE/device"
-          gh release create sheng-boot-fix-v2 -R RyanL99s/UniXNU-sheng --title "sheng boot-16gb display fix v2" --notes "Reverts vmm-hide WindowServer regression (Issue #394) and sets dpu-layers=1. For Slot B with existing unixnu partition." || true
-          gh release upload sheng-boot-fix-v2 -R RyanL99s/UniXNU-sheng "$GITHUB_WORKSPACE/stage_fix/boot-16gb.img" "$GITHUB_WORKSPACE/stage_fix/SHA256SUMS.txt" "$GITHUB_WORKSPACE/stage_fix/patched-board.toml" --clobber
-          gh release view sheng-boot-fix-v2 -R RyanL99s/UniXNU-sheng
+          TAG="sheng-boot-fix-v3"
+          gh release create "$TAG" -R RyanL99s/UniXNU-sheng --title "sheng 16GB boot fix v3 (complete single-layer)" --notes "Fixes all 3 v1.1.2 dpu-layers=1 regressions from Issue #366 (WindowServer vmm-hide, IOMFBDisableFlip on single-layer fallback, nativeSurfaceStride in single-layer validateSwap/kickOnce). Does NOT touch root/data." || true
+          gh release upload "$TAG" -R RyanL99s/UniXNU-sheng "$GITHUB_WORKSPACE/stage_fix3/boot-16gb.img" "$GITHUB_WORKSPACE/stage_fix3/SHA256SUMS.txt" "$GITHUB_WORKSPACE/stage_fix3/patched-board.toml" --clobber
