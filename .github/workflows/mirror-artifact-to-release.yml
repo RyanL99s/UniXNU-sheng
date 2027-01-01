@@ -1,0 +1,46 @@
+name: mirror artifact to release
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Source workflow run ID containing the artifact"
+        type: string
+        required: true
+      artifact_name:
+        description: "Artifact name to mirror"
+        type: string
+        default: "sheng-dual-16gb-512g"
+      tag:
+        description: "Release tag to create/update"
+        type: string
+        default: "sheng-dual-512g-v1"
+permissions:
+  contents: write
+  actions: read
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download artifact from source run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p bundle
+          gh run download "${{ inputs.run_id }}" --repo "${{ github.repository }}" --name "${{ inputs.artifact_name }}" --dir bundle
+          ls -lh bundle
+          sha256sum bundle/* || true
+      - name: Create release and upload assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag }}"
+          if ! gh release view "$TAG" --repo "${{ github.repository }}"; then
+            gh release create "$TAG" --repo "${{ github.repository }}" --title "sheng macOS dual 512GiB (UniXNU v1.1.2)" --notes "16GB RAM variant, 512 GiB unixnu partition, built from pinned UniXNU v1.1.2."
+          fi
+          for f in bundle/*; do
+            echo "Uploading $f ($(stat -c%s "$f") bytes)"
+            gh release upload "$TAG" "$f" --repo "${{ github.repository }}" --clobber
+          done
+          gh release view "$TAG" --repo "${{ github.repository }}" --json assets
