@@ -19,6 +19,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 180
     steps:
+      - name: Check out UniXNU-sheng v1.1.2 (device)
         uses: actions/checkout@v4
         with:
           repository: UniXNU/UniXNU-sheng
@@ -331,7 +332,6 @@ jobs:
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/data.dbr
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/inputs.json
           key: ${{ steps.seed-key.outputs.key }}-macos-16k-data${{ steps.dualpatches.outputs.data_gib }}
-
 
       - name: Package and checksum boot fix v3
         run: |
